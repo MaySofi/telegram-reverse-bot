@@ -3,6 +3,7 @@ import os
 import urllib.request
 import urllib.error
 
+import requests
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 
@@ -11,11 +12,50 @@ load_dotenv()
 app = FastAPI()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
+STUDENT_API_KEY = os.getenv("STUDENT_API_KEY")
+
+STUDENT_API_URL = (
+    "https://server.iac.ac.il/api/v1/studentapi/chat/completions"
+)
 
 @app.get("/")
 def health_check():
     return {"status": "ok"}
 
+def get_ai_response(text: str) -> str:
+    if not STUDENT_API_KEY:
+        raise RuntimeError("STUDENT_API_KEY environment variable is missing")
+
+    headers = {
+        "Authorization": f"Bearer {STUDENT_API_KEY}",
+    }
+
+    payload = {
+        "messages": [
+            {
+                "role": "user",
+                "content": text,
+            }
+        ],
+        "max_completion_tokens": 500,
+    }
+
+    response = requests.post(
+        STUDENT_API_URL,
+        json=payload,
+        headers=headers,
+        timeout=60,
+    )
+
+    response.raise_for_status()
+
+    response_data = response.json()
+    content = response_data["choices"][0]["message"]["content"]
+
+    if not isinstance(content, str):
+        raise ValueError("AI response content is not a string")
+
+    return content
 
 def send_telegram_message(chat_id: int, text: str):
     if not BOT_TOKEN:
@@ -53,16 +93,31 @@ async def telegram_webhook(request: Request):
     if not text or not chat_id:
         return {"status": "ignored"}
 
-    reversed_text = text[::-1]
-
     try:
-        telegram_response = send_telegram_message(chat_id, reversed_text)
+        ai_response = get_ai_response(text)
+
+        telegram_response = send_telegram_message(
+            chat_id,
+            ai_response,
+        )
 
         return {
             "status": "sent",
             "received_text": text,
-            "reversed_text": reversed_text,
+            "ai_response": ai_response,
             "telegram_response": telegram_response,
+        }
+
+    except requests.exceptions.RequestException as error:
+        return {
+            "status": "ai_error",
+            "error_message": str(error),
+        }
+
+    except (KeyError, IndexError, TypeError, ValueError) as error:
+        return {
+            "status": "invalid_ai_response",
+            "error_message": str(error),
         }
 
     except urllib.error.HTTPError as error:
