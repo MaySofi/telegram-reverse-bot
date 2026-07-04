@@ -37,7 +37,9 @@ def get_ai_response(text: str) -> str:
                 "content": text,
             }
         ],
-        "max_completion_tokens": 500,
+        "max_completion_tokens": 2000,
+        "reasoning_effort": "minimal",
+        "verbosity": "low",
     }
 
     response = requests.post(
@@ -50,10 +52,22 @@ def get_ai_response(text: str) -> str:
     response.raise_for_status()
 
     response_data = response.json()
-    content = response_data["choices"][0]["message"]["content"]
 
-    if not isinstance(content, str):
-        raise ValueError("AI response content is not a string")
+    choice = response_data["choices"][0]
+    finish_reason = choice["finish_reason"]
+
+    if finish_reason == "length":
+        raise ValueError("AI response exceeded the completion token limit")
+
+    if finish_reason != "stop":
+        raise ValueError(
+            f"AI response stopped unexpectedly: {finish_reason}"
+        )
+
+    content = choice["message"]["content"]
+
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("AI response content is empty or invalid")
 
     return content
 
